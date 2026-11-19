@@ -1,0 +1,10 @@
+# never commit secrets or generated images
+config.json
+*.key
+.env*
+*.png
+*.jpg
+*.jpeg
+*.webp
+__pycache__/
+.DS_Store
