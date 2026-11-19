@@ -145,6 +145,38 @@ def sniff_ext(data):
     return None
 
 
+def image_dims(b):
+    """(width, height) from PNG / JPEG / WebP headers, or None."""
+    try:
+        if b[:4] == b"\x89PNG":
+            return int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big")
+        if b[:3] == b"\xff\xd8\xff":
+            i = 2
+            while i < len(b) - 9:
+                if b[i] != 0xFF:
+                    i += 1
+                    continue
+                m = b[i + 1]
+                if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    return int.from_bytes(b[i + 7:i + 9], "big"), int.from_bytes(b[i + 5:i + 7], "big")
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                    i += 2
+                    continue
+                i += 2 + int.from_bytes(b[i + 2:i + 4], "big")
+        if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+            kind = b[12:16]
+            if kind == b"VP8X":
+                return 1 + int.from_bytes(b[24:27], "little"), 1 + int.from_bytes(b[27:30], "little")
+            if kind == b"VP8 ":
+                return int.from_bytes(b[26:28], "little") & 0x3FFF, int.from_bytes(b[28:30], "little") & 0x3FFF
+            if kind == b"VP8L":
+                v = int.from_bytes(b[21:25], "little")
+                return (v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def fetch_url(url, timeout=DEFAULT_TIMEOUT):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -157,7 +189,7 @@ def save_results(resp, out, n_requested):
         die("Response has no `data` items:\n%s" % json.dumps(resp)[:1500])
     out = pathlib.Path(out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
-    files, revised, notes = [], [], []
+    files, revised, notes, dims = [], [], [], []
     for i, item in enumerate(data):
         if item.get("b64_json"):
             blob = base64.b64decode(item["b64_json"])
@@ -179,11 +211,13 @@ def save_results(resp, out, n_requested):
             target = target.with_suffix(real_ext)
         target.write_bytes(blob)
         files.append(str(target.resolve()))
+        wh = image_dims(blob)
+        dims.append("%dx%d" % wh if wh else None)
         if item.get("revised_prompt"):
             revised.append(item["revised_prompt"])
     if len(data) < n_requested:
         notes.append("asked for %d images, provider returned %d" % (n_requested, len(data)))
-    result = {"ok": bool(files), "files": files}
+    result = {"ok": bool(files), "files": files, "dimensions": dims}
     if revised:
         result["revised_prompts"] = revised
     if notes:
@@ -301,6 +335,8 @@ def cmd_setup(_args):
         "default_size": size or cur.get("default_size", "1024x1024"),
         "extra": cur.get("extra", {}),
     }
+    defaults = json.loads(DEFAULTS_PATH.read_text()) if DEFAULTS_PATH.exists() else {}
+    cfg = {k: v for k, v in cfg.items() if k == "api_key" or v != defaults.get(k)}
     write_config(cfg)
     print("\nSaved. Test with:  python3 %s check" % pathlib.Path(__file__).resolve())
 

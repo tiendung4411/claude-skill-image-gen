@@ -19,7 +19,7 @@ python3 ~/.claude/skills/image-gen/scripts/imagegen.py <command> ...
 | `setup` | interactive config — **the user runs this in their own terminal**, never you |
 
 Long prompt: write it to a temp file and pass `--prompt-file <file>` (avoids shell-quoting bugs).
-Output is JSON on stdout: `{"ok": true, "files": [...], "size": "...", "seconds": 42.1}` or `{"ok": false, "error": "..."}`.
+Output is JSON on stdout: `{"ok": true, "files": [...], "dimensions": ["1672x941"], "seconds": 42.1}` or `{"ok": false, "error": "..."}`.
 
 **Calls are slow (1–5 min, 4K longer).** Run the Bash call with `timeout: 600000`. When you need several independent images, start them as background Bash commands in parallel instead of one after another.
 
@@ -33,7 +33,28 @@ Output is JSON on stdout: `{"ok": true, "files": [...], "size": "...", "seconds"
 6. **Web performance:** photos/illustrations for websites → `--format webp -o name.webp`. Keep `png` for anything needing transparency or crisp flat graphics.
 7. On `HTTP 400` about a parameter (`quality`, `size`, `output_format`…), drop or change that parameter and retry once; report the provider's limits to the user.
 
-## Picking size & model
+## Choosing the model — decide BEFORE every call
+
+Walk this list top to bottom and take the **first** row that matches. Pass it with `--model`. (Prices in VND per image, API Thật, Nov 2026. Evidence and details: `MODELS.md` next to this file.)
+
+| # | The asset is… | Model | ₫ | Why |
+|---|---|---|---|---|
+| 1 | **Editing an existing image** where the subject must stay the same (recolor, swap background, small fix, variant of an earlier image) | `nano-banana-2` (`edit`) | 257 | Fast (~12 s) and kept the subject pixel-faithful in testing |
+| 2 | Needs a **transparent background** (logo concept, icon, sticker, cut-out product, UI illustration to place on any bg) | `gpt-image-2` + `--format png --extra '{"background":"transparent"}'` | 187 | Real RGBA alpha verified. Nano-banana returns JPEG only — no alpha |
+| 3 | **Natural photo of real life** — people, food, interiors, lifestyle, "real stock photo" feel, should NOT look AI-glossy | `nano-banana-2` | 257 | Most natural, candid photography. Honors the requested aspect ratio. Small JPEG files |
+| 4 | Same as 3 but a **big full-bleed hero / retina** image | `nano-banana-2-2k` | 304 | 2528×1696 real pixels |
+| 5 | **Print / billboard / very large display** only | `nano-banana-2-4k` | 515 | 5056×3392, ~9 MB — never ship this raw to a website |
+| 6 | **Bulk drafts**: many variants, mood exploration, placeholders, quick tries before a final | `gpt-image-2` | 187 | Cheapest; quality was nearly identical to newer GPT models in testing |
+| 7 | **Everything else** — website heroes & section images where layout matters (empty space for headline, subject placement), illustrations, flat/vector styles, UI mockups, short text in the image | `gpt-image-2.5-sunburst` (**default**) | 234 | Best at following composition instructions; renders short text correctly |
+| 8 | Result of row 6/7 still off **after 2 prompt refinements**, or the user asks for top quality | `gpt-image-2.6-sunburst` | 468 | Escalation tier — only when the cheaper one demonstrably failed |
+
+**Don't use:** `gpt-image-2.5-flare` and `gpt-image-2.6-flare` (same price as their `sunburst` twins but slower on average and lower uptime; 2.6-flare averages ~113 s), `gpt-image-2.6` (no advantage observed over 2.5-sunburst), `grok-imagine-*` (video models).
+
+**Consistency rule:** all images of one set (one website, one brand kit, one app) use **the same model and a shared style line** in the prompt. Don't mix GPT and nano-banana in one set; they have visibly different looks (GPT: warm, polished, slightly illustrated; nano-banana: documentary/candid photo).
+
+**Tell the user** which model you picked and why in one short line when it isn't the default (e.g. "nano-banana-2 for a natural food photo").
+
+## Size & aspect ratio
 
 | Asset | `--size` |
 |---|---|
@@ -41,7 +62,7 @@ Output is JSON on stdout: `{"ok": true, "files": [...], "size": "...", "seconds"
 | Mobile screen, story, poster | `1024x1536` (portrait) |
 | Logo concept, icon, avatar, product shot, square card | `1024x1024` |
 
-Default model comes from config. Run `check` to see what the provider offers. Use `--model` per call when a task needs something else (e.g. a `-4k`/`-2k` model for large print/hero assets — sending a big `size` to a normal model may get silently downscaled).
+The provider does **not** always return the size you ask for — the JSON `dimensions` field has the real pixel size of each file. Seen in testing: GPT models return **16:9 (1672×941)** for `1536x1024`, ~1254×1254 for `1024x1024`, and may ignore `size` entirely with a transparent background; nano-banana keeps the requested aspect ratio. Always set `width`/`height` from `dimensions` and use `object-fit: cover` (or `next/image` with `fill`) when the slot has a fixed ratio.
 
 ## Writing prompts that work
 
@@ -51,7 +72,7 @@ Write in **English**, in this order: subject → setting → composition/camera 
 - Say what the image is *for*: "wide website hero background, subject on the right third, calm empty area on the left for headline text".
 - Add `no text, no letters, no watermark` unless text is wanted. Put headlines in HTML, not in the image.
 - For a set of images (all sections of one site), reuse one shared style line in every prompt for consistency.
-- Transparent background (logos, stickers, cut-out products): try `--extra '{"background":"transparent"}' --format png`; if unsupported, ask for "isolated on pure white background".
+- Transparent background: see model table row 2. Also say "isolated object" in the prompt.
 
 ## Logos & brand marks
 
@@ -81,4 +102,5 @@ Image models produce raster drafts with unreliable lettering — **never ship a 
 
 - Base URL for images: `https://api.apithat.dev/v1` (no Cloudflare, no 524 cut-off). `https://apithat.dev/v1` cuts non-stream requests at ~2 min and loses the image — don't use it for images.
 - Never send `stream: true`. Results come back as base64 (~5 MB per 1.5 MP image); the provider does not store images, so the saved file is the only copy.
-- Models seen: `gpt-image-2.5-flare` (default), `gpt-image-2.6-flare`, `gpt-image-2`, `gpt-image-2.6`, `gpt-image-2.5-sunburst`, `gpt-image-2.6-sunburst`, `nano-banana-2`, `nano-banana-2-2k`, `nano-banana-2-4k`. Run `check` for the current list.
+- GPT models return PNG (~2 MB at 1672×941); nano-banana returns JPEG regardless of the `-o` extension (the CLI renames the file and says so in `notes`).
+- Model list changes over time: run `check`. If a model from the table above disappears, fall back to the default and tell the user.
