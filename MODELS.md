@@ -47,6 +47,24 @@ Takeaways:
 
 ## Not tested yet
 
-- GPT-model edits (documented by the provider, not verified here).
+- GPT-model edits on apithat (verified on xpiki only — see below).
 - Long text / paragraphs inside images, Vietnamese diacritics in images.
 - `quality` parameter differences.
+
+---
+
+# xpiki (api.xpiki.com) — tested 2026-11-20
+
+Available image models (probed with invalid params → 400 `invalid_parameter_for_model` = exists, `model_not_found` = missing):
+`gpt-image-2.5-sunburst`, `gpt-image-2.5-flare`, `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`.
+Missing: `gpt-image-2`, `gpt-image-2.6`, all `nano-banana-*`.
+
+| Test | Model | Result |
+|---|---|---|
+| Icon, `aspect_ratio 1:1` | gpt-image-2.6-sunburst | 1254×1254 PNG, 33 s, 300 000 credits |
+| Same coffee hero prompt as above, `--size 1536x1024` → `3:2` | gpt-image-2.5-sunburst | **exactly 1536×1024** PNG, 42 s, 300 000 credits, text correct, left third empty ✓ |
+| Edit: "turn this cat icon blue" via `references` (data URL) | gpt-image-2.5-sunburst | clean recolor, shapes unchanged, 1254×1254, 41 s, 300 000 credits |
+
+- Aspect ratios accepted by gpt-image-2.5-sunburst: `1:1 3:2 16:9 21:9 5:4`; rejected: `9:21 1:3`.
+- 2.5-sunburst and 2.6-sunburst cost the same credits per image.
+- Look is the same GPT-family look as on apithat (warm, polished).

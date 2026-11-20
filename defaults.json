@@ -1,6 +1,34 @@
 {
-  "base_url": "https://api.apithat.dev/v1",
-  "model": "gpt-image-2.5-sunburst",
-  "default_size": "1024x1024",
-  "extra": {}
+  "default_provider": "apithat",
+  "providers": {
+    "apithat": {
+      "type": "openai",
+      "base_url": "https://api.apithat.dev/v1",
+      "model": "gpt-image-2.5-sunburst",
+      "default_size": "1024x1024",
+      "models": [
+        "gpt-image-2",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.6",
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare",
+        "nano-banana-2",
+        "nano-banana-2-2k",
+        "nano-banana-2-4k"
+      ]
+    },
+    "xpiki": {
+      "type": "task",
+      "base_url": "https://api.xpiki.com/v1",
+      "model": "gpt-image-2.5-sunburst",
+      "poll_interval": 3,
+      "models": [
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare"
+      ]
+    }
+  }
 }

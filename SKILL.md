@@ -13,25 +13,38 @@ python3 ~/.claude/skills/image-gen/scripts/imagegen.py <command> ...
 
 | Command | Use |
 |---|---|
-| `generate "<prompt>" -o <path> [--size WxH] [--format webp] [--quality q] [-n N] [--model m] [--extra '{json}']` | text → image |
-| `edit "<prompt>" --image <in.png> [--image ref2.png] [--mask m.png] -o <path>` | change/restyle an existing image, use references |
-| `check` | show config (key masked) and list the provider's image models |
-| `setup` | interactive config — **the user runs this in their own terminal**, never you |
+| `generate "<prompt>" -o <path> [--provider p] [--model m] [--size WxH] [-n N] …` | text → image |
+| `edit "<prompt>" --image <in.png> [--image ref2.png] -o <path> [--provider p] …` | change/restyle an existing image, use references |
+| `task <task_id> --provider xpiki -o <path>` | resume a task-provider job after a timeout (poll + download, no new charge) |
+| `check [--provider p]` | show providers, keys (masked), reachability, known models |
+| `setup --provider p` | save a key — **the user runs this in their own terminal**, never you |
+
+Per-provider flags — openai type (`apithat`): `--size`, `--format png|jpeg|webp`, `--quality`, `--mask`, `--extra`. Task type (`xpiki`): `--aspect-ratio 3:2`, `--resolution 1K|2K…`, `--size WxH` is converted to an aspect ratio; `--format`/`--quality` are ignored (the JSON `notes` says so).
 
 Long prompt: write it to a temp file and pass `--prompt-file <file>` (avoids shell-quoting bugs).
 Output is JSON on stdout: `{"ok": true, "files": [...], "dimensions": ["1672x941"], "seconds": 42.1}` or `{"ok": false, "error": "..."}`.
 
-**Calls are slow (1–5 min, 4K longer).** Run the Bash call with `timeout: 600000`. When you need several independent images, start them as background Bash commands in parallel instead of one after another.
+**Calls are slow (15 s – 5 min).** Run the Bash call with `timeout: 600000`. For several independent images on `apithat`, start them as background Bash commands in parallel. On `xpiki` run **at most 2 at a time** — parallel bursts get `upstream_rate_limited` (the CLI already waits and resubmits those, since they fail before generating).
 
 ## Rules
 
-1. **Never print, echo or write the API key, and don't read the config file.** It lives in `~/.config/imagegen/config.json` (chmod 600) or env `IMAGEGEN_API_KEY`. If the CLI says config is missing, tell the user to run `python3 ~/.claude/skills/image-gen/scripts/imagegen.py setup` in their terminal.
-2. **NEVER auto-retry after a timeout, HTTP 524/502/504 or a dropped connection.** The image may still be generating and is already billed; a retry creates and bills a new one. Report it and ask the user.
+1. **Never print, echo or write the API key, and don't read the config file.** Keys live in `~/.config/imagegen/config.json` (chmod 600) or env `IMAGEGEN_API_KEY_<PROVIDER>`. If the CLI says config is missing, tell the user to run `python3 ~/.claude/skills/image-gen/scripts/imagegen.py setup --provider <name>` in their terminal (the error message names the provider).
+2. **NEVER auto-retry after a timeout, HTTP 524/502/504 or a dropped connection** — not on the same provider and not on another one. The image may still be generating and is already billed; a retry creates and bills a new one. On `xpiki` the error message contains a `task <id>` command: run that to fetch the result instead (free). Otherwise report it and ask the user.
 3. **Save into the project**, not the cwd root: `public/images/`, `src/assets/`, `assets/images/`, `static/img/` — whichever the project already uses. Kebab-case, descriptive names (`hero-coffee-roastery.webp`, not `image1.png`). Wire the image into the code (`<img>`/`next/image`/`Image.asset`) with real `alt` text and the **real** size reported in the JSON (it can differ from the requested size).
 4. **Look at every result** with the Read tool before using it. If it misses the brief (wrong subject, garbled text, bad crop, off-palette), refine the prompt and regenerate — max 3 attempts per asset, then show the user the best one and say what's off. (Quality re-tries are fine; rule 2 is about failed requests.)
 5. **Cost awareness:** each call costs money. Default `-n 1`. Generate variants (`-n 3`) only when the user is choosing a direction (logo concepts, hero mood). Don't regenerate assets that already exist unless asked.
 6. **Web performance:** photos/illustrations for websites → `--format webp -o name.webp`. Keep `png` for anything needing transparency or crisp flat graphics.
 7. On `HTTP 400` about a parameter (`quality`, `size`, `output_format`…), drop or change that parameter and retry once; report the provider's limits to the user.
+
+## Choosing the provider
+
+Two providers are configured (`check` lists them). Default: **`apithat`** (sync, more models, faster). Use **`--provider xpiki`** only when one of these is true:
+
+1. **Exact aspect ratio / pixel size matters** — a fixed banner slot, a 3:2 card grid, a 21:9 cinematic strip. xpiki returns exactly the ratio asked (3:2 → 1536×1024); apithat's GPT models turn 3:2 into 16:9. Verified ratios on xpiki: `1:1 3:2 16:9 21:9 5:4` (rejected: `9:21 1:3`; others: try, a 400 costs nothing).
+2. **apithat failed BEFORE generating**: HTTP 400 `model_not_found`/disabled, 401, 402, 403 with a JSON body, 429/quota/insufficient balance, DNS/connection refused. Re-run the same request with `--provider xpiki` if the model exists there, and tell the user you switched. Never switch after a timeout/524/502/504 (rule 2).
+3. The user asks for it.
+
+xpiki only has `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare`, `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare` — no `nano-banana-*`, no `gpt-image-2`, no transparent background, no masks. So rows 1–6 of the model table below always run on apithat (row 1 can fall back to xpiki + `gpt-image-2.5-sunburst` via `edit`; it preserves the subject well). On xpiki, `gpt-image-2.6-sunburst` costs the same credits as 2.5 (300 000 each, observed), so row 8 escalation is free there.
 
 ## Choosing the model — decide BEFORE every call
 
@@ -104,3 +117,11 @@ Image models produce raster drafts with unreliable lettering — **never ship a 
 - Never send `stream: true`. Results come back as base64 (~5 MB per 1.5 MP image); the provider does not store images, so the saved file is the only copy.
 - GPT models return PNG (~2 MB at 1672×941); nano-banana returns JPEG regardless of the `-o` extension (the CLI renames the file and says so in `notes`).
 - Model list changes over time: run `check`. If a model from the table above disappears, fall back to the default and tell the user.
+
+## Provider notes (xpiki — api.xpiki.com)
+
+- Async: `POST /v1/images` → `task_id`; the CLI polls `GET /v1/generation-tasks/<id>` every 3 s and downloads `outputs[].url` with the Authorization header. ~30–45 s per image.
+- No `n`/`size` params (the CLI loops for `-n` and converts `--size` to `aspect_ratio`). `resolution` defaults to `1K`; unsupported values return 400 before any charge.
+- Edits: same endpoint with `references` — the CLI turns local `--image` files into data URLs; http(s) URLs pass through.
+- `/v1/models` returns an empty list — use the `known_models` from `check`.
+- The JSON result includes `task_ids` and `credits` (credits per image).
